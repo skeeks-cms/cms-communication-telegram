@@ -1,0 +1,36 @@
+{
+    "name": "skeeks/cms-communication-telegram",
+    "description": "Telegram bot driver for skeeks/cms-communication",
+    "keywords": ["yii", "skeeks", "cms", "crm", "telegram", "messenger", "bot"],
+    "homepage": "https://cms.skeeks.com/",
+    "type": "yii2-extension",
+    "license": "BSD-3-Clause",
+    "support": {
+        "issues": "https://skeeks.com/",
+        "wiki": "https://cms.skeeks.com/docs/",
+        "source": "https://github.com/skeeks-cms/cms-communication-telegram"
+    },
+    "authors": [
+        {
+            "name": "Semenov Alexander",
+            "email": "semenov@skeeks.com"
+        }
+    ],
+    "require": {
+        "php": ">=8.0",
+        "ext-curl": "*",
+        "ext-json": "*",
+        "skeeks/cms-communication": "^1.16"
+    },
+    "autoload": {
+        "psr-4": {
+            "skeeks\\cms\\communication\\telegram\\": "src/"
+        }
+    },
+    "extra": {
+        "config-plugin": {
+            "web": ["src/config/common.php"],
+            "console": ["src/config/common.php"]
+        }
+    }
+}
