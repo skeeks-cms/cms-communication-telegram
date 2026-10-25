@@ -36,8 +36,14 @@ class TelegramDriver extends MessengerDriver
     /** Updates the bot asks for (chat_member is sent only when asked). */
     public const UPDATE_TYPES = [
         'message', 'edited_message', 'channel_post', 'edited_channel_post',
-        'callback_query', 'my_chat_member', 'chat_member',
+        'callback_query', 'my_chat_member', 'chat_member', 'message_reaction',
     ];
+
+    /**
+     * Reactions the bot puts from the CRM: emoji allowed for ReactionTypeEmoji
+     * (a bot, as a user without Premium, sets one reaction a message).
+     */
+    public const REACTIONS = ['👍', '❤', '🔥', '👏', '😁', '🙏', '👌', '🤝', '👀', '🎉'];
 
     /** Largest file the Bot API gives a bot. */
     public const DOWNLOAD_LIMIT = 20 * 1024 * 1024;
@@ -165,8 +171,11 @@ class TelegramDriver extends MessengerDriver
         if (isset($update['chat_member']['chat'], $update['chat_member']['new_chat_member']['user'])) {
             return $this->memberEvents((array)$update['chat_member']);
         }
+        if (isset($update['message_reaction']['chat'], $update['message_reaction']['message_id'])) {
+            return $this->reactionEvents((array)$update['message_reaction']);
+        }
 
-        // Reactions, inline queries, payments, polls and business updates: nothing to keep.
+        // Anonymous reaction counts, inline queries, payments, polls and business updates: nothing to keep.
         return [];
     }
 
@@ -224,13 +233,39 @@ class TelegramDriver extends MessengerDriver
     {
         $info = (array)$this->wrap(fn() => $this->api()->call('getWebhookInfo'));
         $error = null;
-        // An old delivery error stays in the answer: only a recent one is news.
-        if (!empty($info['last_error_message']) && (int)($info['last_error_date'] ?? 0) > time() - 86400) {
-            $error = date('d.m.Y H:i', (int)$info['last_error_date']).': '.$info['last_error_message']
-                .(!empty($info['pending_update_count']) ? ' (ждут доставки: '.(int)$info['pending_update_count'].')' : '');
+        // Telegram keeps the last delivery error after it is fixed: it is news only while updates wait for delivery.
+        if (!empty($info['last_error_message']) && !empty($info['pending_update_count'])) {
+            $error = date('d.m.Y H:i', (int)($info['last_error_date'] ?? time())).': '.$info['last_error_message']
+                .' (ждут доставки: '.(int)$info['pending_update_count'].')';
         }
 
-        return ['url' => !empty($info['url']) ? (string)$info['url'] : null, 'error' => $error];
+        return ['url' => !empty($info['url']) ? (string)$info['url'] : null, 'error' => $error,
+            'allowedUpdates' => isset($info['allowed_updates']) && is_array($info['allowed_updates']) ? array_values($info['allowed_updates']) : null];
+    }
+
+    /** A webhook set before the bot asked for reactions (or other new kinds of updates). */
+    public function webhookOutdated(array $current): bool
+    {
+        if (!isset($current['allowedUpdates']) || !is_array($current['allowedUpdates'])) {
+            return false;
+        }
+
+        return (bool)array_diff(self::UPDATE_TYPES, $current['allowedUpdates']);
+    }
+
+    public function reactionChoices(): array
+    {
+        return self::REACTIONS;
+    }
+
+    /** setMessageReaction: the bot's one reaction on a message, or none. */
+    public function react(string $chatId, string $messageId, ?string $emoji): void
+    {
+        $this->wrap(fn() => $this->api()->call('setMessageReaction', [
+            'chat_id' => $chatId,
+            'message_id' => (int)$messageId,
+            'reaction' => $emoji !== null && $emoji !== '' ? [['type' => 'emoji', 'emoji' => $emoji]] : [],
+        ]));
     }
 
     /** getUpdates from the stored offset; the next offset is the last update_id + 1. */
@@ -465,6 +500,34 @@ class TelegramDriver extends MessengerDriver
         $event->payload = isset($query['data']) ? (string)$query['data'] : null;
         $event->callbackId = isset($query['id']) ? (string)$query['id'] : null;
         $event->messageId = isset($message['message_id']) ? (string)$message['message_id'] : null;
+        $event->date = $event->date ?: time();
+
+        return [$event];
+    }
+
+    /**
+     * message_reaction: a person changed their reactions on a message (the bot
+     * gets them as an administrator of a group, and in private chats). The
+     * new set replaces the old one; custom and paid reactions have no emoji
+     * and are left out. A reaction of an anonymous admin comes from the chat.
+     */
+    private function reactionEvents(array $change): array
+    {
+        $chat = (array)$change['chat'];
+        $event = $this->event(BotEvent::REACTION, (string)$chat['id'], $this->chatType((string)($chat['type'] ?? 'private')), $chat, (int)($change['date'] ?? 0));
+        $event->messageId = (string)$change['message_id'];
+        if (isset($change['user']['id'])) {
+            $event->sender = $this->user((array)$change['user']);
+        } elseif (isset($change['actor_chat']['id'])) {
+            $event->sender = new BotUser((string)$change['actor_chat']['id'], trim((string)($change['actor_chat']['title'] ?? '')), null, false);
+        } else {
+            return [];
+        }
+        foreach ((array)($change['new_reaction'] ?? []) as $reaction) {
+            if (is_array($reaction) && ($reaction['type'] ?? '') === 'emoji' && !empty($reaction['emoji'])) {
+                $event->reactions[] = (string)$reaction['emoji'];
+            }
+        }
         $event->date = $event->date ?: time();
 
         return [$event];

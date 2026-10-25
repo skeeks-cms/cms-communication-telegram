@@ -20,7 +20,7 @@
         "php": ">=8.0",
         "ext-curl": "*",
         "ext-json": "*",
-        "skeeks/cms-communication": "^1.16"
+        "skeeks/cms-communication": "^1.18"
     },
     "autoload": {
         "psr-4": {

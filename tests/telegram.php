@@ -266,8 +266,13 @@ tgExpect($method($requests[0]) === 'setWebhook' && $params($requests[0]) === ['u
 $responses = [$ok(['url' => 'https://skeeks.com/~comm-bot/5', 'has_custom_certificate' => false, 'pending_update_count' => 3, 'last_error_date' => time() - 60, 'last_error_message' => 'Wrong response from the webhook: 500 Internal Server Error'])];
 $hook = $driver->getWebhook();
 tgExpect($hook['url'] === 'https://skeeks.com/~comm-bot/5' && strpos($hook['error'], '500 Internal Server Error') !== false && strpos($hook['error'], 'ждут доставки: 3') !== false, 'A recent error is news.');
+$responses = [$ok(['url' => 'https://skeeks.com/~comm-bot/5', 'has_custom_certificate' => false, 'pending_update_count' => 0, 'last_error_date' => time() - 60, 'last_error_message' => 'SSL error {certificate verify failed}'])];
+tgExpect($driver->getWebhook()['error'] === null, 'A fixed error with nothing waiting is no news.');
 $responses = [$ok(['url' => '', 'has_custom_certificate' => false, 'pending_update_count' => 0, 'last_error_date' => time() - 5 * 86400, 'last_error_message' => 'old'])];
-tgExpect($driver->getWebhook() === ['url' => null, 'error' => null], 'No webhook, an old error forgotten.');
+tgExpect($driver->getWebhook() === ['url' => null, 'error' => null, 'allowedUpdates' => null], 'No webhook, an old error forgotten.');
+// A webhook set before the bot asked for reactions is set again.
+tgExpect($driver->webhookOutdated(['allowedUpdates' => ['message', 'chat_member']]) && !$driver->webhookOutdated(['allowedUpdates' => TelegramDriver::UPDATE_TYPES])
+    && !$driver->webhookOutdated(['allowedUpdates' => null]), 'A webhook without the new update types is outdated.');
 $requests = [];
 $driver->deleteWebhook();
 tgExpect($method($requests[0]) === 'deleteWebhook' && $params($requests[0]) === ['drop_pending_updates' => false], 'The webhook is removed, updates kept.');
@@ -327,6 +332,22 @@ $responses = [
 $members = $driver->members('-1001234567890');
 tgExpect(count($members) === 3 && $members[0]['user']->role === 'creator' && $members[0]['photo'] === 'p-big' && $members[1]['photo'] === null && $members[1]['user']->isBot
     && $members[2]['user']->role === 'admin' && $members[2]['photo'] === null && count($requests) === 3, 'Administrators with roles and photos; no photo asked for a bot.');
+
+// Reactions: a person's whole new set; custom emoji are skipped; the bot sets one reaction or none.
+[$reaction] = $events(['update_id' => 20, 'message_reaction' => ['chat' => $chat, 'message_id' => 301, 'user' => ['id' => 7, 'is_bot' => false, 'first_name' => 'Анна'], 'date' => 1792832100,
+    'old_reaction' => [], 'new_reaction' => [['type' => 'emoji', 'emoji' => '👍'], ['type' => 'custom_emoji', 'custom_emoji_id' => '5'], ['type' => 'emoji', 'emoji' => '🔥']]]]);
+tgExpect($reaction->type === 'reaction' && $reaction->messageId === '301' && $reaction->sender->id === '7' && $reaction->reactions === ['👍', '🔥'],
+    'A reaction event carries who and which emoji.');
+[$anonymous] = $events(['update_id' => 21, 'message_reaction' => ['chat' => $chat, 'message_id' => 301, 'actor_chat' => ['id' => -1009, 'type' => 'channel', 'title' => 'Канал'], 'date' => 1,
+    'old_reaction' => [['type' => 'emoji', 'emoji' => '👍']], 'new_reaction' => []]]);
+tgExpect($anonymous->sender && $anonymous->sender->id === '-1009' && $anonymous->reactions === [], 'A reaction on behalf of a chat; an empty set removes.');
+$requests = [];
+$responses = [$ok(true), $ok(true)];
+$driver->react('-100123', '301', '👍');
+$driver->react('-100123', '301', null);
+tgExpect($method($requests[0]) === 'setMessageReaction' && $params($requests[0]) === ['chat_id' => '-100123', 'message_id' => 301, 'reaction' => [['type' => 'emoji', 'emoji' => '👍']]]
+    && $params($requests[1])['reaction'] === [], 'The bot sets its reaction and removes it.');
+tgExpect(in_array('message_reaction', TelegramDriver::UPDATE_TYPES, true) && in_array('👍', $driver->reactionChoices(), true), 'The bot asks for reactions and offers a choice.');
 
 // A pressed button is answered; the start link.
 $requests = [];
