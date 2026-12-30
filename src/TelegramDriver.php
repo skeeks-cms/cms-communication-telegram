@@ -49,6 +49,8 @@ class TelegramDriver extends MessengerDriver
     public const DOWNLOAD_LIMIT = 20 * 1024 * 1024;
     /** Largest picture sent as a photo; larger ones go as a file. */
     public const PHOTO_LIMIT = 10 * 1024 * 1024;
+    /** Longest text under a photo, a video or a document. */
+    public const CAPTION_LIMIT = 1024;
     /** Longest wait of getUpdates. */
     public const POLL_TIMEOUT = 50;
 
@@ -93,6 +95,11 @@ class TelegramDriver extends MessengerDriver
     public function textLimit(): int
     {
         return 4096;
+    }
+
+    public function captionLimit(): int
+    {
+        return self::CAPTION_LIMIT;
     }
 
     public function chatInterval(string $chatType): float
@@ -305,12 +312,17 @@ class TelegramDriver extends MessengerDriver
             $path = $message->file->path ?: (string)$message->file->storageFile->rootSrc;
             $type = $message->file->type;
             $photo = $type && preg_match('~^image/(jpeg|png)$~i', $type) && is_file($path) && filesize($path) <= self::PHOTO_LIMIT;
-            $params[$photo ? 'photo' : 'document'] = new \CURLFile($path, $type ?: 'application/octet-stream', $message->file->name);
-            if ($text !== '' && mb_strlen($text) <= 1024) {
+            // Only MP4 plays in the chat; other videos stay documents.
+            $video = !$photo && $type && preg_match('~^video/mp4$~i', $type);
+            $params[$photo ? 'photo' : ($video ? 'video' : 'document')] = new \CURLFile($path, $type ?: 'application/octet-stream', $message->file->name);
+            if ($text !== '' && mb_strlen($text) <= self::CAPTION_LIMIT) {
                 $params['caption'] = $html ?? $text;
                 $params['parse_mode'] = $html !== null ? 'HTML' : null;
             }
-            $method = $photo ? 'sendPhoto' : 'sendDocument';
+            if ($video) {
+                $params['supports_streaming'] = 'true';
+            }
+            $method = $photo ? 'sendPhoto' : ($video ? 'sendVideo' : 'sendDocument');
             $timeout = 300;
         } else {
             $params['text'] = $html ?? $text;

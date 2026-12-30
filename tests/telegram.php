@@ -230,6 +230,16 @@ tgExpect($driver->send($picture) === '503' && $driver->send($file) === '504', 'F
 tgExpect($method($requests[0]) === 'sendPhoto' && $requests[0]['body']['photo'] instanceof CURLFile && $requests[0]['body']['reply_parameters'] === '{"message_id":15,"allow_sending_without_reply":true}'
     && $method($requests[1]) === 'sendDocument' && $requests[1]['body']['document']->getPostFilename() === 'КП №7.pdf' && $requests[1]['body']['document']->getMimeType() === 'application/pdf'
     && !isset($requests[1]['body']['caption']), 'A PNG goes as a photo, a PDF as a document with its name; multipart values are JSON.');
+
+// A video plays in the chat, its text goes under it; a text over the caption limit is BotSend's to split off.
+$requests = [];
+$responses = [$ok(['message_id' => 505, 'date' => 1, 'chat' => ['id' => -100, 'type' => 'channel']])];
+$video = new BotOutgoing('-100');
+$video->file = SendFile::path($pdf, 'ролик.mp4', 'video/mp4');
+$video->text = 'Новость';
+tgExpect($driver->captionLimit() === 1024 && $driver->send($video) === '505' && $method($requests[0]) === 'sendVideo'
+    && $requests[0]['body']['video'] instanceof CURLFile && $requests[0]['body']['caption'] === 'Новость' && $requests[0]['body']['supports_streaming'] === 'true',
+    'An MP4 goes as a video with a caption.');
 unlink($png);
 unlink($pdf);
 
